@@ -260,12 +260,14 @@ function safely(container, fn) {
 document.addEventListener("focusout", () => setTimeout(() => { const fns = [...deferred]; deferred.clear(); fns.forEach(f => f()); }, 0));
 
 /* ---------------- routing ---------------- */
-const TABS = ["inventory", "cleaning", "issues", "calendar", "mylist"];
+// The tabs are whatever the page's tab bar lists, in its order; the first one opens by default.
+const tabNames = () => $$(".tabs a[data-tab]").map(a => a.dataset.tab).filter(t => $("#v-" + t));
 function route() {
-  let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "inventory";
-  if (tab === "mylist" && S.me && !isOwner()) tab = "inventory";
+  const tabs = tabNames(), home = tabs[0];
+  let tab = tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : home;
+  if (tab === "mylist" && S.me && !isOwner()) tab = home;
   $$(".tabs a").forEach(a => a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  TABS.forEach(t => ($("#v-" + t).hidden = t !== tab));
+  tabs.forEach(t => ($("#v-" + t).hidden = t !== tab));
   $("#fab").hidden = tab !== "issues";
 }
 addEventListener("hashchange", () => { route(); scrollTo({ top: 0 }); });
@@ -961,7 +963,8 @@ setInterval(() => { if (!document.hidden && loaded && !anySheetOpen()) (pendingC
 document.addEventListener("visibilitychange", () => { if (!document.hidden && loaded) flush().then(() => refresh()).catch(() => {}); });
 
 (async function boot() {
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  // Check for a new version of the app every time it opens.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
   await loadLocalPhotos().catch(() => {});
   try { const r = await api("/api/login"); r.signedIn ? showApp() : showLogin(); }
   catch (e) { if (e.offline && (await loadCache())) showApp(); else showLogin(); }
