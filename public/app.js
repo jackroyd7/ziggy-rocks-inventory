@@ -260,7 +260,7 @@ function safely(container, fn) {
 document.addEventListener("focusout", () => setTimeout(() => { const fns = [...deferred]; deferred.clear(); fns.forEach(f => f()); }, 0));
 
 /* ---------------- routing ---------------- */
-const TABS = ["inventory", "cleaning", "issues", "mylist"];
+const TABS = ["inventory", "cleaning", "issues", "calendar", "mylist"];
 function route() {
   let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "inventory";
   if (tab === "mylist" && S.me && !isOwner()) tab = "inventory";
@@ -544,18 +544,20 @@ for (const sel of ["#co-active", "#co-history"]) {
   $(sel).addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-toggle]")) { e.preventDefault(); e.target.click(); } });
   $(sel).addEventListener("change", e => { const c = coFromEvent(e); if (c && e.target.matches("[data-notes]")) save("update", "cleans", c.id, { notes: e.target.value }).catch(() => {}); });
 }
-$("#starts").addEventListener("click", e => {
-  const b = e.target.closest("[data-start]"); if (!b) return;
-  $("#start-choice").innerHTML = S.checklists.map(c => `<label><input type="radio" name="cl" value="${esc(c.id)}"${c.id === b.dataset.start ? " checked" : ""}><span><strong>${esc(c.name)}</strong><small>${plural(c.tasks.length, "task")}</small></span></label>`).join("");
-  $("#start-date").value = today();
+$("#starts").addEventListener("click", e => { const b = e.target.closest("[data-start]"); if (b) openStart(b.dataset.start); });
+function openStart(checklistId, date = today()) {
+  if (!S.checklists.some(c => c.id === checklistId)) checklistId = S.checklists[0]?.id;
+  $("#start-choice").innerHTML = S.checklists.map(c => `<label><input type="radio" name="cl" value="${esc(c.id)}"${c.id === checklistId ? " checked" : ""}><span><strong>${esc(c.name)}</strong><small>${plural(c.tasks.length, "task")}</small></span></label>`).join("");
+  $("#start-date").value = date;
   openSheet("#d-start");
-});
+}
 $("#start-form").addEventListener("submit", async e => {
   e.preventDefault();
   const cl = S.checklists.find(c => c.id === new FormData(e.target).get("cl")); if (!cl) return;
   const by = S.me?.name || "";
   const id = newId(); ui.open.add(id); $("#d-start").close();
   await save("set", "cleans", id, { type: cl.name, checklistId: cl.id, date: $("#start-date").value || today(), by, notes: "", createdAt: Date.now(), tasks: cl.tasks.map(t => ({ room: t.room, task: t.task, done: false })) }).catch(() => {});
+  if (location.hash === "#calendar") { location.hash = "cleaning"; await new Promise(r => setTimeout(r, 50)); }
   document.querySelector(`.changeover[data-id="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
@@ -775,6 +777,123 @@ $("#people-list").addEventListener("click", async e => {
   catch (err) { toast(err.message); }
 });
 
+/* ---------------- calendar ---------------- */
+// Stays come from two places: added by hand here (owner only), and the Guesty calendar link if one is set.
+const STAY_TYPES = { guest: "Guest stay", owner: "Owner stay", block: "Blocked" };
+ui.calMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
+ui.calPast = false;
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDays = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + n); return ymd(d); };
+const nightsBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5);
+function allStays() {
+  const manual = (S.stays || []).map(s => ({ ...s, source: "manual" }));
+  return [...manual, ...(S.calendar?.events || [])].filter(s => s.start && s.end && s.end > s.start)
+    .sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+}
+// A changeover is due on the day a stay ends. The checklist depends on who leaves and who arrives next.
+function changeoverFor(stay, stays) {
+  if (stay.type === "block") return null;
+  const next = stays.find(s => s !== stay && s.start >= stay.end && s.type !== "block");
+  let checklist = null;
+  if (stay.type === "owner" && (!next || next.type === "guest")) checklist = "owner-to-guest";
+  else if (stay.type === "guest" && next?.type === "owner") checklist = "guest-to-owner";
+  return { date: stay.end, checklist, next, started: S.cleans.find(c => c.date === stay.end) };
+}
+function renderCalendar() {
+  const stays = allStays(), t = today(), cal = S.calendar || {};
+  $("#open-stay").hidden = !isOwner();
+  // Guesty status
+  $("#cal-note").innerHTML = cal.configured
+    ? `<p class="cal-sync${cal.error ? " warn" : ""}">${icon("sync")}<span>${cal.error ? esc(cal.error) : `Synced with Guesty`}${cal.fetchedAt ? ` · updated ${esc(fmtTime(new Date(cal.fetchedAt).toISOString()))}` : ""}</span></p>`
+    : isOwner() ? `<div class="cal-connect">${icon("sync")}<span><strong>Guesty isn't connected yet.</strong> When Nook Stays sends the calendar (iCal) link, add it in Vercel as <code>GUESTY_ICAL_URL</code> and redeploy. Bookings will then appear here by themselves. Until then, add stays by hand.</span></div>` : "";
+  // month grid, Monday first
+  const m = ui.calMonth;
+  $("#cal-month").textContent = m.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  const first = new Date(m.getFullYear(), m.getMonth(), 1); first.setDate(1 - ((first.getDay() + 6) % 7));
+  const cells = []; for (let k = 0; k < 42; k++) { const d = new Date(first); d.setDate(first.getDate() + k); cells.push(d); }
+  if (cells[35].getMonth() !== m.getMonth()) cells.length = 35;
+  const dues = new Map(stays.map(s => changeoverFor(s, stays)).filter(Boolean).map(c => [c.date, c]));
+  const night = ds => stays.find(s => s.start <= ds && ds < s.end); // the stay sleeping here on the night of ds
+  $("#cal-grid").innerHTML = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(d => `<div class="dow">${d}</div>`).join("") + cells.map(d => {
+    const ds = ymd(d), before = night(addDays(ds, -1)), here = night(ds), due = dues.get(ds);
+    const label = [fmtDate(ds, { weekday: "long", day: "numeric", month: "long" }), here && STAY_TYPES[here.type], due && "changeover due"].filter(Boolean).join(", ");
+    return `<button class="day${d.getMonth() !== m.getMonth() ? " other" : ""}${ds === t ? " today" : ""}" data-day="${ds}" aria-label="${esc(label)}">
+      ${before ? `<i class="band l t-${before.type}${before.end === ds ? " b-end" : ""}"></i>` : ""}${here ? `<i class="band r t-${here.type}${here.start === ds ? " b-start" : ""}"></i>` : ""}
+      <span class="dn">${d.getDate()}</span>${due ? `<i class="due-dot${due.started ? " done" : ""}"></i>` : ""}</button>`;
+  }).join("");
+  // list of stays
+  const shown = stays.filter(s => ui.calPast || s.end >= t);
+  $("#cal-past").textContent = ui.calPast ? "Hide past stays" : "Show past stays";
+  $("#cal-list-title").textContent = ui.calPast ? "All stays" : "Coming up";
+  $("#cal-list").innerHTML = shown.length ? shown.map(s => {
+    const n = nightsBetween(s.start, s.end), co = changeoverFor(s, stays), nowIn = s.start <= t && t < s.end;
+    const gap = co?.next ? nightsBetween(s.end, co.next.start) : null;
+    const who = s.source === "guesty" ? `<span class="tag">From Guesty</span>` : nameOf(s.createdBy) ? `<span class="muted">Added by ${esc(nameOf(s.createdBy))}</span>` : "";
+    const clName = co?.checklist ? S.checklists.find(c => c.id === co.checklist)?.name : null;
+    return `<article class="card stay t-${esc(s.type)}${nowIn ? " now" : ""}" data-sid="${esc(s.id)}" data-src="${esc(s.source)}">
+      <div class="in">
+        <div class="row between"><span class="row" style="gap:6px"><span class="tag type">${esc(STAY_TYPES[s.type] || "Stay")}</span>${nowIn ? `<span class="tag good">Here now</span>` : ""}${who}</span>
+          ${s.source === "manual" && isOwner() ? `<button class="btn ghost small" data-editstay>${icon("edit")}Edit</button>` : ""}</div>
+        <h3>${esc(fmtDate(s.start, { weekday: "short", day: "numeric", month: "short" }))} → ${esc(fmtDate(s.end, { weekday: "short", day: "numeric", month: "short" }))} <span class="muted nights">${plural(n, "night")}</span></h3>
+        ${s.title || s.guests ? `<p class="who">${esc(s.title || "")}${s.guests ? `${s.title ? " · " : ""}${plural(Number(s.guests), "guest")}` : ""}</p>` : ""}
+        ${s.notes ? `<p class="notes">${esc(s.notes)}</p>` : ""}
+        ${co && s.end >= t ? `<div class="co-due">
+            <span>${icon("list")}<span><strong>Changeover ${esc(fmtDate(co.date, { weekday: "short", day: "numeric", month: "short" }))}</strong><br><small>${clName ? esc(clName) : "Choose a checklist"}${gap !== null ? ` · ${gap ? plural(gap, "night") + " free before the next stay" : "next stay arrives the same day"}` : ""}</small></span></span>
+            ${co.started ? `<a class="btn small" href="#cleaning">Started ✓</a>` : `<button class="btn small" data-startco="${esc(co.date)}" data-cl="${esc(co.checklist || "")}">Start</button>`}
+          </div>` : ""}
+      </div>
+    </article>`;
+  }).join("") : `<div class="card empty">${icon("cal")}<p>${stays.length ? "No stays coming up." : isOwner() ? "<strong>No stays yet.</strong><br>Add one with Add stay, or connect Guesty." : "No stays have been added yet."}</p></div>`;
+}
+$("#cal-prev").addEventListener("click", () => { ui.calMonth = new Date(ui.calMonth.getFullYear(), ui.calMonth.getMonth() - 1, 1); renderCalendar(); });
+$("#cal-next").addEventListener("click", () => { ui.calMonth = new Date(ui.calMonth.getFullYear(), ui.calMonth.getMonth() + 1, 1); renderCalendar(); });
+$("#cal-today").addEventListener("click", () => { const d = new Date(); ui.calMonth = new Date(d.getFullYear(), d.getMonth(), 1); renderCalendar(); });
+$("#cal-past").addEventListener("click", () => { ui.calPast = !ui.calPast; renderCalendar(); });
+$("#cal-grid").addEventListener("click", e => {
+  const day = e.target.closest("[data-day]")?.dataset.day; if (!day) return;
+  const stays = allStays(), s = stays.find(x => x.start <= day && day < x.end) || stays.find(x => x.end === day);
+  if (s) {
+    if (s.end < today() && !ui.calPast) { ui.calPast = true; renderCalendar(); }
+    const card = document.querySelector(`.stay[data-sid="${CSS.escape(s.id)}"]`);
+    if (card) { card.scrollIntoView({ behavior: "smooth", block: "center" }); card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
+  } else if (isOwner()) openStay(null, day);
+});
+$("#cal-list").addEventListener("click", e => {
+  const st = e.target.closest("[data-startco]");
+  if (st) { openStart(st.dataset.cl, st.dataset.startco); return; }
+  if (e.target.closest("[data-editstay]")) { const id = e.target.closest(".stay").dataset.sid; openStay((S.stays || []).find(x => x.id === id)); }
+});
+// Add or edit a stay (owner only)
+let editingStay = null;
+function stayNights() { const a = $("#st-start").value, b = $("#st-end").value; $("#st-nights").textContent = a && b ? (b > a ? plural(nightsBetween(a, b), "night") : "Leaves must be after arrives.") : ""; }
+function openStay(st = null, startDate = "") {
+  editingStay = st;
+  $("#stay-title").textContent = st ? "Edit stay" : "Add a stay";
+  segment($("#st-type"), st?.type || "guest");
+  $("#st-start").value = st?.start || startDate || today();
+  $("#st-end").value = st?.end || addDays($("#st-start").value, 3);
+  $("#st-title").value = st?.title || ""; $("#st-guests").value = st?.guests || ""; $("#st-notes").value = st?.notes || "";
+  $("#st-delete").hidden = !st; stayNights(); openSheet("#d-stay");
+}
+$("#open-stay").addEventListener("click", () => openStay());
+$("#st-start").addEventListener("change", () => { if ($("#st-end").value <= $("#st-start").value) $("#st-end").value = addDays($("#st-start").value, 1); stayNights(); });
+$("#st-end").addEventListener("change", stayNights);
+$("#stay-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const data = { type: $("#st-type").dataset.value || "guest", start: $("#st-start").value, end: $("#st-end").value, title: $("#st-title").value.trim(), guests: Number($("#st-guests").value) || null, notes: $("#st-notes").value.trim() };
+  if (!data.start || !data.end || data.end <= data.start) { toast("The leaving date must be after the arriving date."); return; }
+  const clash = allStays().find(s => s.id !== editingStay?.id && s.start < data.end && data.start < s.end);
+  if (clash && !confirm(`This overlaps another stay (${fmtDate(clash.start)} to ${fmtDate(clash.end)}). Save anyway?`)) return;
+  if (editingStay) await save("update", "stays", editingStay.id, data); else await save("set", "stays", newId(), { ...data, createdAt: Date.now() });
+  $("#d-stay").close();
+  const d = new Date(data.start + "T12:00:00"); ui.calMonth = new Date(d.getFullYear(), d.getMonth(), 1); renderCalendar();
+  toast(editingStay ? "Stay updated." : "Stay added.");
+});
+$("#st-delete").addEventListener("click", async () => {
+  if (!editingStay || !confirm("Delete this stay?")) return;
+  const id = editingStay.id; $("#d-stay").close(); await save("delete", "stays", id); toast("Stay deleted.");
+});
+
 /* ---------------- boot ---------------- */
 function renderAll() {
   if (!loaded) return;
@@ -782,6 +901,7 @@ function renderAll() {
   safely($("#v-inventory"), renderInventory);
   safely($("#v-cleaning"), renderCleaning);
   safely($("#v-issues"), renderIssues);
+  renderCalendar();
   if (isOwner()) safely($("#v-mylist"), renderMyList);
   if ($("#d-tpl").open) renderTpl();
   route();

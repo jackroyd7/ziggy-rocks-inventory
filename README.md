@@ -12,6 +12,11 @@ issues that need sorting. It runs on Vercel and works on phones, where it can be
 - **Issues**: things that need sorting, with room, priority, date, details, photos and a comment thread,
   moved through open, in progress and resolved.
 
+- **Calendar**: guest stays, owner stays and blocked dates in a month view with a "Coming up" list. Each
+  departure day shows a changeover with the right checklist suggested (owners leaving → guests arriving, or
+  the reverse) and a button to start it. The owner adds stays by hand. With `GUESTY_ICAL_URL` set to the
+  listing's Guesty calendar (iCal) link, bookings from Guesty appear too, refreshed at most hourly.
+
 Everyone signs in with their own name and password, so their name shows on issues they log, changeovers
 they start, tasks they tick and inventory they change. No Claude account is needed.
 
@@ -49,6 +54,7 @@ waiting to upload and the saved copy of the data are kept in IndexedDB.
 3. In **Settings → Environment Variables**, add:
    - `APP_PASSWORD`: the password everyone will use to sign in.
    - `ANTHROPIC_API_KEY`: a Claude API key from https://platform.claude.com, used for photo scanning.
+   - `GUESTY_ICAL_URL` (optional): the Guesty calendar (iCal) link for the listing, so bookings show on the Calendar tab.
 4. Redeploy so the new variables take effect.
 
 On first load, the app adds the two changeover checklists and the open questions from the

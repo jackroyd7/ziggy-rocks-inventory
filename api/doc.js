@@ -4,7 +4,7 @@ import { protect, json } from "../lib/auth.js";
 import { COLLECTIONS, get, set, update, remove } from "../lib/store.js";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const OWNER_ONLY = new Set(["config", "mylist"]);
+const OWNER_ONLY = new Set(["config", "mylist", "stays"]);
 
 export const POST = protect(async (request, me) => {
   const { op, collection, id, data } = await request.json();

@@ -13,7 +13,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/app.css?v=1aca8f58">
+<link rel="stylesheet" href="/app.css?v=70b7964f">
 </head>
 <body>
 
@@ -58,6 +58,7 @@
         <a href="#inventory" data-tab="inventory"><svg class="icon"><use href="#i-box"/></svg>Inventory</a>
         <a href="#cleaning" data-tab="cleaning"><svg class="icon"><use href="#i-list"/></svg>Changeovers</a>
         <a href="#issues" data-tab="issues"><svg class="icon"><use href="#i-alert"/></svg>Issues<span class="badge" id="tab-badge" hidden></span></a>
+        <a href="#calendar" data-tab="calendar"><svg class="icon"><use href="#i-cal"/></svg>Calendar</a>
         <a href="#mylist" data-tab="mylist" id="tab-mylist" hidden><svg class="icon"><use href="#i-pin"/></svg>My list</a>
       </div>
     </div>
@@ -115,6 +116,24 @@
         <button type="button" class="btn ghost small" id="is-clear" hidden>Clear filters</button>
       </div>
       <div id="issue-list" style="display:grid;gap:12px"><div class="skeleton"></div></div>
+    </section>
+    <!-- CALENDAR -->
+    <section class="view" id="v-calendar" hidden>
+      <div id="cal-note"></div>
+      <div class="card cal-card">
+        <div class="cal-head">
+          <button class="btn ghost icon-only" id="cal-prev" aria-label="Previous month"><svg class="icon"><use href="#i-chev-l"/></svg></button>
+          <h2 id="cal-month"></h2>
+          <button class="btn ghost icon-only" id="cal-next" aria-label="Next month"><svg class="icon"><use href="#i-chev-r"/></svg></button>
+          <span class="spacer"></span>
+          <button class="btn small" id="cal-today">Today</button>
+          <button class="btn primary small" id="open-stay" hidden><svg class="icon"><use href="#i-plus"/></svg>Add stay</button>
+        </div>
+        <div class="cal-legend"><span><i class="sw t-guest"></i>Guest stay</span><span><i class="sw t-owner"></i>Owner stay</span><span><i class="sw t-block"></i>Blocked</span><span><i class="due-dot"></i>Changeover due</span></div>
+        <div class="cal-grid" id="cal-grid"></div>
+      </div>
+      <div class="section-title"><h3 id="cal-list-title">Coming up</h3><button class="btn ghost small" id="cal-past">Show past stays</button></div>
+      <div id="cal-list" class="cal-list"></div>
     </section>
     <!-- MY LIST (owner only) -->
     <section class="view" id="v-mylist" hidden>
@@ -233,6 +252,31 @@
   </div>
 </dialog>
 
+<!-- Stay (owner) -->
+<dialog class="sheet" id="d-stay" aria-labelledby="stay-title">
+  <form method="dialog" id="stay-form" style="display:contents">
+    <div class="sheet-head"><h2 id="stay-title">Add a stay</h2><button type="button" class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-body">
+      <div class="field"><span>Type</span><div class="seg" id="st-type" role="group" aria-label="Type"><button type="button" data-v="guest">Guest stay</button><button type="button" data-v="owner">Owner stay</button><button type="button" data-v="block">Blocked</button></div></div>
+      <div class="two">
+        <label class="field"><span>Arrives</span><input type="date" id="st-start" required></label>
+        <label class="field"><span>Leaves</span><input type="date" id="st-end" required></label>
+      </div>
+      <div class="two">
+        <label class="field"><span>Name or note</span><input type="text" id="st-title" placeholder="For example Smith family"></label>
+        <label class="field"><span>Guests</span><input type="number" id="st-guests" min="0" inputmode="numeric" placeholder="Optional"></label>
+      </div>
+      <label class="field"><span>Notes</span><textarea id="st-notes" placeholder="Arrival time, dog coming, cot needed…"></textarea></label>
+      <p class="muted" id="st-nights" style="margin:0"></p>
+    </div>
+    <div class="sheet-foot">
+      <button type="button" class="btn ghost danger" id="st-delete" hidden>Delete</button><span class="spacer"></span>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button class="btn primary" id="st-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Account -->
 <dialog class="sheet" id="d-account" aria-labelledby="account-title">
   <div class="sheet-head"><h2 id="account-title">Account</h2><button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></div>
@@ -296,11 +340,15 @@
   <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.4 3.3-5.5 6.5-5.5s5.9 2.1 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.6.2 4.5 2 5 4.9"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
   <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M7 18h10.5a3.5 3.5 0 0 0 .6-6.95A6 6 0 0 0 7.2 9.2 4.4 4.4 0 0 0 7 18z"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3-7z"/><path d="m12 13 8-9"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
 </svg>
 
-<script src="/app.js?v=1aca8f58" type="module"></script>
+<script src="/app.js?v=70b7964f" type="module"></script>
 </body>
 </html>
