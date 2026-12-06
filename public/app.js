@@ -931,7 +931,7 @@ async function showLogin() {
 }
 async function showApp() {
   $("#login").hidden = true; $("#app").hidden = false; route();
-  try { await refresh(); flush(); }
+  try { await refresh(); flush(); checkForUpdate(); }
   catch (e) {
     // No signal: open with the copy saved on this device.
     if (e.offline && (loaded || (await loadCache()))) { renderAll(); recount(); }
@@ -960,7 +960,24 @@ $("#signout").addEventListener("click", async () => {
 // Keep everyone's phones up to date.
 const anySheetOpen = () => $$("dialog").some(d => d.open);
 setInterval(() => { if (!document.hidden && loaded && !anySheetOpen()) (pendingCount ? flush() : refresh()).catch(() => {}); }, 30000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden && loaded) flush().then(() => refresh()).catch(() => {}); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkForUpdate(); if (loaded) flush().then(() => refresh()).catch(() => {}); } });
+
+// If a newer version of the app has gone live, reload into it, so phones never stay on an old copy.
+// Unsent changes are safe: they live in the outbox. It waits if someone is typing or has a form open.
+const myVersion = (document.querySelector('script[src*="/app.js"]')?.getAttribute("src") || "").split("v=")[1] || "";
+async function checkForUpdate() {
+  if (!myVersion || !navigator.onLine) return;
+  try {
+    const res = await fetch("/", { cache: "no-store", credentials: "same-origin" });
+    if (!res.ok) return;
+    const live = ((await res.text()).match(/app\.js\?v=([0-9a-f]+)/) || [])[1];
+    if (!live || live === myVersion || store.get("zr-reloaded-for") === live) return;
+    const busy = () => anySheetOpen() || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "");
+    const go = () => { store.set("zr-reloaded-for", live); location.reload(); };
+    if (!busy()) go();
+    else { const t = setInterval(() => { if (!busy()) { clearInterval(t); go(); } }, 3000); }
+  } catch { /* offline or unreachable: try next time */ }
+}
 
 (async function boot() {
   // Check for a new version of the app every time it opens.
